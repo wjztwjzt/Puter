@@ -6,7 +6,63 @@
 ~~这只是一个demo版本，没有写配置文件，使用之前，你应该详细阅读源代码里的备注，修改应该代码里备注需要修改的地方。~~  
 请仔细查看`.env`配置文件的说明,如配置错误导致付款以后会员未开通，自行负责。
 
-**如不会获取配置文件的 `COOKIE` 与 `Hash` 请进交流群自行询问，或动手能力强的自行研究。**
+### `.env` 配置项获取说明
+
+| 配置项 | 说明 | 必填 |
+|--------|------|------|
+| `ResHash` | fragment.com 接口 Hash 值 | ✅ |
+| `ResCookie` | fragment.com 登录 Cookie | ✅ |
+| `OpenDuration` | 开通月份：`3` / `6` / `12` | ✅ |
+| `OpenUserName` | 接收会员的 Telegram 用户名（不带 @） | ✅ |
+| `WalletMnemonic` | 付款钱包的助记词（24个单词，空格分隔） | ✅ |
+
+---
+
+#### 1. 获取 `ResHash` 和 `ResCookie`（重要）
+
+这两个值来自 fragment.com，需要你先在浏览器登录：
+
+**步骤：**
+
+1. 打开 https://fragment.com ，点击右上角 **Sign in**，用你的 TON 钱包扫码登录
+2. 登录后，按 `F12` 打开开发者工具，切换到 **Network（网络）** 标签
+3. 在 fragment.com 随便搜一个用户名（比如输入 `durov`），然后点击 **Gift Premium**
+4. 在 Network 中找到任意一个 `api/v1/...` 的请求（类型为 `xhr` 或 `fetch`）
+5. 点击该请求，在 **Request Headers** 中找到 `Cookie`，完整复制其值 → 这就是 `ResCookie`
+6. 查看该请求的 URL，格式为 `https://fragment.com/api/v1/xxxxxxxx`，最后那串 `xxxxxxxx` → 这就是 `ResHash`
+
+```
+# 示例
+ResHash="a1b2c3d4e5f6..."
+ResCookie="stel_token=xxx; stel_ssid=xxx; stel_dt=xxx"
+```
+
+> ⚠️ Cookie 有时效性，过期后需要重新获取。如果程序报 "接口返回异常状态码 401/403"，说明 Cookie 已失效。
+
+#### 2. 配置 `OpenDuration` 和 `OpenUserName`
+
+```
+OpenDuration=3        # 只能是 3、6 或 12（单位：月）
+OpenUserName="durov"  # 不要带 @ 符号
+```
+
+#### 3. 配置 `WalletMnemonic`
+
+这是你付款用的 TON 钱包助记词。**确保钱包内有足够余额**：
+
+```
+WalletMnemonic="word1 word2 word3 ... word24"
+```
+
+| 时长 | 约需 TON |
+|------|----------|
+| 3 个月 | ~2 TON |
+| 6 个月 | ~4 TON |
+| 12 个月 | ~7 TON |
+
+> 💡 建议多预留 **0.05 TON** 作为链上手续费。
+>
+> ⚠️ **安全提醒**：助记词是钱包的唯一凭证，请勿泄露给任何人。建议使用专门的付款钱包，不要放入大额资金。
 
 ### 安装环境
 项目运行基于`Golang`，你需要先安装`Golang`
