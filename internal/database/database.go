@@ -68,43 +68,48 @@ func New(dsn string) (*DB, error) {
 }
 
 func (d *DB) migrate() error {
-	schema := `
-	CREATE TABLE IF NOT EXISTS orders (
-		id BIGINT AUTO_INCREMENT PRIMARY KEY,
-		order_no VARCHAR(3) NOT NULL,
-		telegram_user_id BIGINT NOT NULL,
-		telegram_username VARCHAR(64) NOT NULL DEFAULT '',
-		target_username VARCHAR(64) NOT NULL,
-		duration INT NOT NULL,
-		amount_usdt DECIMAL(10,2) NOT NULL,
-		pay_amount DECIMAL(10,3) NOT NULL,
-		status ENUM('pending','paid','processing','completed','failed') NOT NULL DEFAULT 'pending',
-		tx_hash VARCHAR(128) DEFAULT '',
-		fragment_req_id VARCHAR(64) DEFAULT '',
-		fragment_ref VARCHAR(16) DEFAULT '',
-		created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-		paid_at TIMESTAMP NULL,
-		completed_at TIMESTAMP NULL,
-		UNIQUE KEY uk_order_no (order_no),
-		INDEX idx_pay_amount (pay_amount),
-		INDEX idx_status (status),
-		INDEX idx_tg_user (telegram_user_id)
-	) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+	tables := []string{
+		`CREATE TABLE IF NOT EXISTS orders (
+			id BIGINT AUTO_INCREMENT PRIMARY KEY,
+			order_no VARCHAR(3) NOT NULL,
+			telegram_user_id BIGINT NOT NULL,
+			telegram_username VARCHAR(64) NOT NULL DEFAULT '',
+			target_username VARCHAR(64) NOT NULL,
+			duration INT NOT NULL,
+			amount_usdt DECIMAL(10,2) NOT NULL,
+			pay_amount DECIMAL(10,3) NOT NULL,
+			status ENUM('pending','paid','processing','completed','failed') NOT NULL DEFAULT 'pending',
+			tx_hash VARCHAR(128) DEFAULT '',
+			fragment_req_id VARCHAR(64) DEFAULT '',
+			fragment_ref VARCHAR(16) DEFAULT '',
+			created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+			paid_at TIMESTAMP NULL,
+			completed_at TIMESTAMP NULL,
+			UNIQUE KEY uk_order_no (order_no),
+			INDEX idx_pay_amount (pay_amount),
+			INDEX idx_status (status),
+			INDEX idx_tg_user (telegram_user_id)
+		) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
 
-	CREATE TABLE IF NOT EXISTS payments (
-		id BIGINT AUTO_INCREMENT PRIMARY KEY,
-		order_no VARCHAR(3) NOT NULL,
-		tx_hash VARCHAR(128) NOT NULL,
-		from_address VARCHAR(64) NOT NULL DEFAULT '',
-		amount DECIMAL(10,3) NOT NULL,
-		block_timestamp BIGINT NOT NULL DEFAULT 0,
-		created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-		UNIQUE KEY uk_tx_hash (tx_hash),
-		INDEX idx_order_no (order_no)
-	) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
-	`
-	_, err := d.conn.Exec(schema)
-	return err
+		`CREATE TABLE IF NOT EXISTS payments (
+			id BIGINT AUTO_INCREMENT PRIMARY KEY,
+			order_no VARCHAR(3) NOT NULL,
+			tx_hash VARCHAR(128) NOT NULL,
+			from_address VARCHAR(64) NOT NULL DEFAULT '',
+			amount DECIMAL(10,3) NOT NULL,
+			block_timestamp BIGINT NOT NULL DEFAULT 0,
+			created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+			UNIQUE KEY uk_tx_hash (tx_hash),
+			INDEX idx_order_no (order_no)
+		) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+	}
+
+	for _, t := range tables {
+		if _, err := d.conn.Exec(t); err != nil {
+			return fmt.Errorf("数据库迁移失败: %w", err)
+		}
+	}
+	return nil
 }
 
 // ====== Order CRUD ======
