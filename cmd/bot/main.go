@@ -37,6 +37,11 @@ func main() {
 	price6M := parsePrice(os.Getenv("PRICE_6M"), 28)
 	price12M := parsePrice(os.Getenv("PRICE_12M"), 50)
 
+	// 库存配置
+	stock3M := parseInt(os.Getenv("STOCK_3M"), 0)
+	stock6M := parseInt(os.Getenv("STOCK_6M"), 0)
+	stock12M := parseInt(os.Getenv("STOCK_12M"), 0)
+
 	// 机器人配置
 	config := bot.Config{
 		Token:          os.Getenv("BOT_TOKEN"),
@@ -44,9 +49,14 @@ func main() {
 		FragmentHash:   os.Getenv("ResHash"),
 		FragmentCookie: os.Getenv("ResCookie"),
 		Mnemonic:       os.Getenv("WalletMnemonic"),
+		SupportURL:     os.Getenv("SUPPORT_URL"),
+		AdminID:        parseInt64(os.Getenv("ADMIN_ID"), 0),
 		Price3M:        price3M,
 		Price6M:        price6M,
 		Price12M:       price12M,
+		Stock3M:        stock3M,
+		Stock6M:        stock6M,
+		Stock12M:       stock12M,
 	}
 
 	// 校验
@@ -66,6 +76,8 @@ func main() {
 	log.Printf("   USDT 收款地址: %s", config.USDTAddress)
 	log.Printf("   价格: 3月=%.0fU | 6月=%.0fU | 12月=%.0fU",
 		config.Price3M, config.Price6M, config.Price12M)
+	log.Printf("   库存: 3月=%d | 6月=%d | 12月=%d",
+		config.Stock3M, config.Stock6M, config.Stock12M)
 
 	// 优雅关闭
 	go func() {
@@ -86,6 +98,28 @@ func parsePrice(s string, defaultVal float64) float64 {
 	}
 	v, err := strconv.ParseFloat(s, 64)
 	if err != nil || v <= 0 {
+		return defaultVal
+	}
+	return v
+}
+
+func parseInt(s string, defaultVal int) int {
+	if s == "" {
+		return defaultVal
+	}
+	v, err := strconv.Atoi(s)
+	if err != nil || v < 0 {
+		return defaultVal
+	}
+	return v
+}
+
+func parseInt64(s string, defaultVal int64) int64 {
+	if s == "" {
+		return defaultVal
+	}
+	v, err := strconv.ParseInt(s, 10, 64)
+	if err != nil || v < 0 {
 		return defaultVal
 	}
 	return v
