@@ -273,7 +273,7 @@ func (h *Handler) handleUsernameInput(msg *tgbotapi.Message) {
 	}
 
 	// 防重复下单
-	recent, _ := h.db.GetUserRecentOrder(userID, 30)
+	recent, _ := h.db.GetUserRecentOrder(userID, 10)
 	if recent != nil {
 		h.reply(msg, fmt.Sprintf("⚠️ 你已有进行中的订单 #%s，请先等待完成或过期后再下单", recent.OrderNo))
 		delete(h.userStates, userID)
@@ -445,7 +445,7 @@ func (h *Handler) confirmOrder(callback *tgbotapi.CallbackQuery) {
 转错金额将无法自动到账！
 
 ✅ 支付后自动检测，无需联系客服
-⏰ 订单有效期：30 分钟
+⏰ 订单有效期：10 分钟
 📊 发送 /status 查询订单状态`,
 		order.OrderNo,
 		draft.Username,
@@ -487,7 +487,7 @@ func (h *Handler) showUsage(callback *tgbotapi.CallbackQuery) {
 
 ⚠️ 转账金额的小数点**后三位**为订单识别码，务必精确！
 💡 首次使用请先小额测试
-🕐 订单有效期为 30 分钟`
+🕐 订单有效期为 10 分钟`
 
 	keyboard := tgbotapi.NewInlineKeyboardMarkup(
 		tgbotapi.NewInlineKeyboardRow(

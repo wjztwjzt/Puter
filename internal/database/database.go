@@ -322,8 +322,8 @@ func (d *DB) Close() error {
 // ====== 内部方法 ======
 
 func (d *DB) allocateOrderNo() (string, error) {
-	// 找到最小的未被 pending 订单占用的编号
-	for i := 0; i < 1000; i++ {
+	// 从 001 开始分配，避免 000 导致金额后缀不可分辨
+	for i := 1; i < 1000; i++ {
 		no := fmt.Sprintf("%03d", i)
 		var count int
 		err := d.conn.QueryRow(
