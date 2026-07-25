@@ -1,6 +1,7 @@
 package bot
 
 import (
+	"errors"
 	"fmt"
 	"log"
 	"strings"
@@ -73,6 +74,9 @@ func NewHandler(db *database.DB, config Config) (*Handler, error) {
 
 // Start 启动机器人（阻塞）
 func (h *Handler) Start() {
+	// 恢复上次运行中卡住的订单（paid 自动重跑，processing 仅告警人工核查）
+	h.recoverStuckOrders()
+
 	go h.pollPayments()
 
 	u := tgbotapi.NewUpdate(0)
@@ -94,7 +98,7 @@ func (h *Handler) Start() {
 			text := update.Message.Text
 			log.Printf("[Bot] 收到消息: user=%d, text=%q, state=%q\n", userID, text, h.userStates[userID])
 
-			// 底部菜单按钮
+			// 底部菜单按钮（优先级最高）
 			switch text {
 			case "💰 充值":
 				h.showMainMenu(update.Message.Chat.ID, userID)
@@ -107,15 +111,17 @@ func (h *Handler) Start() {
 				continue
 			}
 
-			// 先检查是否在等待用户名输入
-			if state, ok := h.userStates[userID]; ok && strings.HasPrefix(state, "awaiting_username") {
-				h.handleUsernameInput(update.Message)
+			// 命令处理（早于状态检查，避免 /start 被当作用户名）
+			if update.Message.IsCommand() {
+				delete(h.userStates, userID)
+				delete(h.orderDraft, userID)
+				h.handleCommand(update.Message)
 				continue
 			}
 
-			// 命令处理
-			if update.Message.IsCommand() {
-				h.handleCommand(update.Message)
+			// 检查是否在等待用户名输入
+			if state, ok := h.userStates[userID]; ok && strings.HasPrefix(state, "awaiting_username") {
+				h.handleUsernameInput(update.Message)
 				continue
 			}
 
@@ -129,6 +135,50 @@ func (h *Handler) Start() {
 func (h *Handler) Stop() {
 	close(h.stopCh)
 	h.bot.StopReceivingUpdates()
+}
+
+// recoverStuckOrders 启动时扫描 paid/processing 状态的订单
+// paid: 已收款但未走 Fragment，安全自动重跑 fulfillOrder
+// processing: 已在 Fragment 流程中，重跑有双开风险，仅告警人工处理
+func (h *Handler) recoverStuckOrders() {
+	orders, err := h.db.GetOrdersInFulfillment()
+	if err != nil {
+		log.Printf("[Bot] 扫描卡住订单失败: %v\n", err)
+		return
+	}
+	if len(orders) == 0 {
+		return
+	}
+
+	var paidCount, processingCount int
+	var processingList []string
+	for _, o := range orders {
+		switch o.Status {
+		case "paid":
+			paidCount++
+			log.Printf("[Recover] 自动重跑 paid 订单 #%s @%s %d月\n",
+				o.OrderNo, o.TargetUsername, o.Duration)
+			go h.fulfillOrder(o.OrderNo)
+		case "processing":
+			processingCount++
+			processingList = append(processingList,
+				fmt.Sprintf("#%s @%s %d月 (req_id=%s)",
+					o.OrderNo, o.TargetUsername, o.Duration, o.FragmentReqID))
+		}
+	}
+
+	log.Printf("[Bot] 恢复完成: paid=%d 已重跑, processing=%d 需人工核查\n",
+		paidCount, processingCount)
+
+	if processingCount > 0 {
+		h.notifyAdmin(fmt.Sprintf(
+			"⚠️ 启动时发现 %d 个 processing 状态订单，可能因上次中断未完成，请人工核查：\n%s",
+			processingCount, strings.Join(processingList, "\n"),
+		))
+	}
+	if paidCount > 0 {
+		h.notifyAdmin(fmt.Sprintf("ℹ️ 启动时自动重跑了 %d 个 paid 状态订单", paidCount))
+	}
 }
 
 // ====== 命令处理 ======
@@ -581,7 +631,7 @@ func (h *Handler) showStatusInline(callback *tgbotapi.CallbackQuery) {
 📅 时长：%d 个月
 💰 金额：%.3f USDT
 📌 状态：%s`,
-		order.OrderNo, order.TargetUsername, order.Duration,
+		order.OrderNo, escapeMarkdown(order.TargetUsername), order.Duration,
 		order.PayAmount, statusText,
 	)
 
@@ -628,7 +678,7 @@ func (h *Handler) cmdStatus(msg *tgbotapi.Message) {
 📅 时长：%d 个月
 💰 金额：%.3f USDT
 📌 状态：%s`,
-		order.OrderNo, order.TargetUsername, order.Duration,
+		order.OrderNo, escapeMarkdown(order.TargetUsername), order.Duration,
 		order.PayAmount, statusText,
 	)
 
@@ -649,13 +699,14 @@ func (h *Handler) answerCallback(id string, text string) {
 	h.bot.Request(callback)
 }
 
-// escapeMarkdown 转义 Telegram Markdown(V1) 特殊字符：_ * `
+// escapeMarkdown 转义 Telegram Markdown(V1) 特殊字符：_ * ` [
 // 用于用户名等用户输入，防止解析异常导致消息被静默丢弃
 func escapeMarkdown(s string) string {
 	replacer := strings.NewReplacer(
 		"_", "\\_",
 		"*", "\\*",
 		"`", "\\`",
+		"[", "\\[",
 	)
 	return replacer.Replace(s)
 }
@@ -695,12 +746,6 @@ func parseMenuInt(data string, prefix string) int {
 // ====== 支付轮询 ======
 
 func (h *Handler) pollPayments() {
-	defer func() {
-		if r := recover(); r != nil {
-			log.Printf("[Payment] ⚠️ 支付轮询 panic 恢复: %v\n", r)
-		}
-	}()
-
 	ticker := time.NewTicker(30 * time.Second)
 	defer ticker.Stop()
 
@@ -711,7 +756,15 @@ func (h *Handler) pollPayments() {
 		case <-h.stopCh:
 			return
 		case <-ticker.C:
-			h.checkPayments(&lastTimestamp)
+			// recover 放在单次执行里，panic 后依然能继续轮询
+			func() {
+				defer func() {
+					if r := recover(); r != nil {
+						log.Printf("[Payment] ⚠️ checkPayments panic 恢复: %v\n", r)
+					}
+				}()
+				h.checkPayments(&lastTimestamp)
+			}()
 		}
 	}
 }
@@ -733,7 +786,15 @@ func (h *Handler) checkPayments(lastTimestamp *int64) {
 
 	since := *lastTimestamp
 	if since == 0 {
-		since = time.Now().Add(-5 * time.Minute).UnixMilli()
+		// 首次或重启：从最早未支付订单的创建时间向前多回溯 1 分钟
+		// 避免只回溯 5 分钟造成的窗口漏收
+		oldest := orders[0].CreatedAt.Add(-1 * time.Minute).UnixMilli()
+		fallback := time.Now().Add(-15 * time.Minute).UnixMilli()
+		if oldest < fallback {
+			since = oldest
+		} else {
+			since = fallback
+		}
 	}
 
 	transfers, err := h.verifier.PollTransfers(since)
@@ -757,7 +818,11 @@ func (h *Handler) checkPayments(lastTimestamp *int64) {
 
 func (h *Handler) processPayment(vp payment.VerifiedPayment) {
 	processed, err := h.db.IsTxHashProcessed(vp.TxHash)
-	if err != nil || processed {
+	if err != nil {
+		log.Printf("[Bot] 查重复交易失败: %v\n", err)
+		return
+	}
+	if processed {
 		return
 	}
 
@@ -766,12 +831,17 @@ func (h *Handler) processPayment(vp payment.VerifiedPayment) {
 
 	if err := h.db.MarkPaid(vp.OrderNo, vp.TxHash); err != nil {
 		log.Printf("[Bot] 标记已付款失败: %v\n", err)
-		h.notifyAdmin(fmt.Sprintf("⚠️ 标记已付款失败: 订单 #%s, tx: `%s`, err: %v", vp.OrderNo, vp.TxHash, err))
+		h.notifyAdmin(fmt.Sprintf("⚠️ 标记已付款失败: 订单 #%s, tx: %s, err: %v", vp.OrderNo, vp.TxHash, err))
 		return
 	}
 
-	h.db.RecordPayment(vp.OrderNo, vp.TxHash, vp.FromAddress, vp.PayAmount,
-		time.Now().UnixMilli())
+	if err := h.db.RecordPayment(vp.OrderNo, vp.TxHash, vp.FromAddress, vp.PayAmount,
+		time.Now().UnixMilli()); err != nil {
+		// 记录失败不阻断履约，但需要告警，否则下一轮 IsTxHashProcessed 判断会失效
+		log.Printf("[Bot] ⚠️ 落库 payments 失败: %v\n", err)
+		h.notifyAdmin(fmt.Sprintf("⚠️ 记录付款失败（去重可能失效）: 订单 #%s, tx: %s, err: %v",
+			vp.OrderNo, vp.TxHash, err))
+	}
 
 	go h.fulfillOrder(vp.OrderNo)
 }
@@ -787,25 +857,33 @@ func (h *Handler) fulfillOrder(orderNo string) {
 		return
 	}
 
+	safeUsername := escapeMarkdown(order.TargetUsername)
+
 	h.notifyUser(order.TelegramUserID, fmt.Sprintf(
 		"✅ 订单 #%s 已收到付款，正在为你开通 @%s %d个月 Premium...",
-		orderNo, order.TargetUsername, order.Duration,
+		orderNo, safeUsername, order.Duration,
 	))
 
 	recipient, err := h.fragment.SearchRecipient(order.TargetUsername)
 	if err != nil {
+		if h.handleCookieExpired(err, orderNo, order) {
+			return
+		}
 		log.Printf("[Fulfill] 搜索用户失败: %v\n", err)
 		h.db.MarkFailed(orderNo)
 		h.notifyAdmin(fmt.Sprintf("❌ 搜索用户失败: #%s @%s, err: %v", orderNo, order.TargetUsername, err))
 		h.notifyUser(order.TelegramUserID, fmt.Sprintf(
 			"❌ 订单 #%s 开通失败：找不到用户 @%s\n请联系客服处理",
-			orderNo, order.TargetUsername,
+			orderNo, safeUsername,
 		))
 		return
 	}
 
 	reqID, err := h.fragment.InitGiftRequest(recipient, order.Duration)
 	if err != nil {
+		if h.handleCookieExpired(err, orderNo, order) {
+			return
+		}
 		log.Printf("[Fulfill] 初始化请求失败: %v\n", err)
 		h.db.MarkFailed(orderNo)
 		h.notifyAdmin(fmt.Sprintf("❌ 初始化请求失败: #%s, err: %v", orderNo, err))
@@ -819,6 +897,9 @@ func (h *Handler) fulfillOrder(orderNo string) {
 
 	expireTime, err := h.fragment.ConfirmOrder(reqID)
 	if err != nil {
+		if h.handleCookieExpired(err, orderNo, order) {
+			return
+		}
 		log.Printf("[Fulfill] 确认订单失败: %v\n", err)
 		h.db.MarkFailed(orderNo)
 		h.notifyAdmin(fmt.Sprintf("❌ 确认订单失败: #%s, err: %v", orderNo, err))
@@ -832,6 +913,9 @@ func (h *Handler) fulfillOrder(orderNo string) {
 
 	ref, amount, err := h.fragment.GetPaymentInfo(reqID)
 	if err != nil {
+		if h.handleCookieExpired(err, orderNo, order) {
+			return
+		}
 		log.Printf("[Fulfill] 获取支付信息失败: %v\n", err)
 		h.db.MarkFailed(orderNo)
 		h.notifyAdmin(fmt.Sprintf("❌ 获取支付信息失败: #%s, err: %v", orderNo, err))
@@ -868,8 +952,25 @@ func (h *Handler) fulfillOrder(orderNo string) {
 💎 TON 交易：`+"`%s`"+`
 
 ✅ Premium 已送达，感谢购买！`,
-		orderNo, order.TargetUsername, order.Duration, txHash,
+		orderNo, safeUsername, order.Duration, txHash,
 	))
+}
+
+// handleCookieExpired 判断错误是否 Cookie 过期。若是，保留订单状态（不 MarkFailed），紧急告警管理员并通知用户等待。返回 true 表示错误已处理，调用方应立即返回。
+func (h *Handler) handleCookieExpired(err error, orderNo string, order *database.Order) bool {
+	if !errors.Is(err, fragment.ErrCookieExpired) {
+		return false
+	}
+	log.Printf("[Fulfill] 🚨 Cookie 过期，订单 #%s 保持当前状态待人工处理: %v\n", orderNo, err)
+	h.notifyAdmin(fmt.Sprintf(
+		"🚨🚨🚨 Fragment Cookie 已过期！\n订单 #%s 已收款但无法开通\n用户: @%s %d个月\n请立即更新 ResCookie 并重启服务",
+		orderNo, order.TargetUsername, order.Duration,
+	))
+	h.notifyUser(order.TelegramUserID, fmt.Sprintf(
+		"⏳ 订单 #%s 已收款，系统正在处理中，如超过 30 分钟未开通请联系客服",
+		orderNo,
+	))
+	return true
 }
 
 func (h *Handler) notifyUser(telegramUserID int64, text string) {
@@ -884,8 +985,8 @@ func (h *Handler) notifyAdmin(text string) {
 	if h.config.AdminID == 0 {
 		return
 	}
+	// 管理员通知不用 Markdown，避免错误信息里的下划线/星号触发解析失败导致消息丢失
 	msg := tgbotapi.NewMessage(h.config.AdminID, text)
-	msg.ParseMode = "Markdown"
 	if _, err := h.bot.Send(msg); err != nil {
 		log.Printf("[Bot] 通知管理员失败: %v\n", err)
 	}

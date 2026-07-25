@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -25,6 +26,9 @@ import (
 
 // Fragment 官方收款钱包地址，请勿修改
 const WalletAddress = "EQBAjaOyi2wGWlk-EDkSabqqnF-MrrwMadnwqrurKpkla9nE"
+
+// ErrCookieExpired Fragment Cookie 失效（HTTP 401/403）。调用方需保留订单状态，等待人工更新 Cookie。
+var ErrCookieExpired = errors.New("Fragment Cookie 已过期或无效")
 
 // Client Fragment API 客户端
 type Client struct {
@@ -151,6 +155,11 @@ func (c *Client) sendRequest(payload RequestPayload) (map[string]interface{}, er
 	}
 	defer resp.Body.Close()
 
+	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+		body, _ := io.ReadAll(resp.Body)
+		return nil, fmt.Errorf("%w: HTTP %d: %s", ErrCookieExpired, resp.StatusCode, string(body))
+	}
+
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(resp.Body)
 		return nil, fmt.Errorf("接口返回异常状态码 %d: %s", resp.StatusCode, string(body))
@@ -219,6 +228,11 @@ func (c *Client) getRawRequest(id string) (string, string, error) {
 		return "", "", err
 	}
 	defer resp.Body.Close()
+
+	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+		body, _ := io.ReadAll(resp.Body)
+		return "", "", fmt.Errorf("%w: HTTP %d: %s", ErrCookieExpired, resp.StatusCode, string(body))
+	}
 
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(resp.Body)
