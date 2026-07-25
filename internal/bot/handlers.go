@@ -89,8 +89,23 @@ func (h *Handler) Start() {
 		}
 
 		// 文本消息
-		if update.Message != nil {
+		if update.Message != nil && update.Message.From != nil {
 			userID := update.Message.From.ID
+			text := update.Message.Text
+			log.Printf("[Bot] 收到消息: user=%d, text=%q, state=%q\n", userID, text, h.userStates[userID])
+
+			// 底部菜单按钮
+			switch text {
+			case "💰 充值":
+				h.showMainMenu(update.Message.Chat.ID, userID)
+				continue
+			case "📊 查单":
+				h.cmdStatus(update.Message)
+				continue
+			case "👤 客服":
+				h.reply(update.Message, fmt.Sprintf("联系客服：%s", h.config.SupportURL))
+				continue
+			}
 
 			// 先检查是否在等待用户名输入
 			if state, ok := h.userStates[userID]; ok && strings.HasPrefix(state, "awaiting_username") {
@@ -101,7 +116,11 @@ func (h *Handler) Start() {
 			// 命令处理
 			if update.Message.IsCommand() {
 				h.handleCommand(update.Message)
+				continue
 			}
+
+			// 未知消息：提示用户
+			h.reply(update.Message, "请发送 /start 打开主菜单，或点击下方「💰 充值」按钮。")
 		}
 	}
 }
@@ -134,25 +153,43 @@ func (h *Handler) showMainMenu(chatID int64, userID int64) {
 
 	text := "🤖 **Telegram Premium 自动代开**\n\n请选择开通时长："
 
-	keyboard := tgbotapi.NewInlineKeyboardMarkup(
+	inlineKb := tgbotapi.NewInlineKeyboardMarkup(
 		tgbotapi.NewInlineKeyboardRow(
-			tgbotapi.NewInlineKeyboardButtonData("🎉 3个月会员·自动开通", "menu:detail:3"),
+			tgbotapi.NewInlineKeyboardButtonData(
+				fmt.Sprintf("🎉 3个月·%.0fU", h.config.Price3M), "menu:detail:3"),
 		),
 		tgbotapi.NewInlineKeyboardRow(
-			tgbotapi.NewInlineKeyboardButtonData("🎉 6个月会员·自动开通", "menu:detail:6"),
+			tgbotapi.NewInlineKeyboardButtonData(
+				fmt.Sprintf("🎉 6个月·%.0fU", h.config.Price6M), "menu:detail:6"),
 		),
 		tgbotapi.NewInlineKeyboardRow(
-			tgbotapi.NewInlineKeyboardButtonData("🎉 12个月会员·自动开通", "menu:detail:12"),
+			tgbotapi.NewInlineKeyboardButtonData(
+				fmt.Sprintf("🎉 12个月·%.0fU", h.config.Price12M), "menu:detail:12"),
 		),
 		tgbotapi.NewInlineKeyboardRow(
 			tgbotapi.NewInlineKeyboardButtonURL("👤 联系客服", h.config.SupportURL),
 		),
 	)
 
+	// 底部自定义键盘
+	replyKb := tgbotapi.NewReplyKeyboard(
+		tgbotapi.NewKeyboardButtonRow(
+			tgbotapi.NewKeyboardButton("💰 充值"),
+			tgbotapi.NewKeyboardButton("📊 查单"),
+			tgbotapi.NewKeyboardButton("👤 客服"),
+		),
+	)
+	replyKb.ResizeKeyboard = true
+
 	msg := tgbotapi.NewMessage(chatID, text)
 	msg.ParseMode = "Markdown"
-	msg.ReplyMarkup = keyboard
+	msg.ReplyMarkup = inlineKb
 	h.bot.Send(msg)
+
+	// 单独发一条设置底部键盘
+	kbMsg := tgbotapi.NewMessage(chatID, "💡 也可使用底部菜单快捷操作：")
+	kbMsg.ReplyMarkup = replyKb
+	h.bot.Send(kbMsg)
 }
 
 // ====== 二级菜单 ======
@@ -251,6 +288,7 @@ func (h *Handler) startBuyFlow(userID int64, chatID int64, messageID int, durati
 func (h *Handler) handleUsernameInput(msg *tgbotapi.Message) {
 	userID := msg.From.ID
 	state := h.userStates[userID]
+	log.Printf("[Input] 处理用户名: user=%d, text=%q, state=%q\n", userID, msg.Text, state)
 
 	var duration int
 	switch state {
@@ -261,21 +299,29 @@ func (h *Handler) handleUsernameInput(msg *tgbotapi.Message) {
 	case "awaiting_username_12M":
 		duration = 12
 	default:
+		log.Printf("[Input] 未知状态: user=%d, state=%q\n", userID, state)
+		delete(h.userStates, userID)
+		h.reply(msg, "⚠️ 会话已过期，请发送 /start 重新开始")
 		return
 	}
 
 	username := strings.TrimSpace(msg.Text)
 	username = strings.TrimPrefix(username, "@")
+	log.Printf("[Input] 解析用户名=%q, len=%d\n", username, len(username))
 
 	if username == "" || len(username) < 5 || len(username) > 32 {
+		log.Printf("[Input] 用户名校验失败: %q (len=%d)\n", username, len(username))
 		h.reply(msg, "❌ 请输入有效的 Telegram 用户名（5-32位字符，不带 @）")
 		return
 	}
 
 	// 防重复下单
-	recent, _ := h.db.GetUserRecentOrder(userID, 10)
+	recent, err := h.db.GetUserRecentOrder(userID, 10)
+	log.Printf("[Input] 检查重复订单: err=%v, recent=%v\n", err, recent)
 	if recent != nil {
-		h.reply(msg, fmt.Sprintf("⚠️ 你已有进行中的订单 #%s，请先等待完成或过期后再下单", recent.OrderNo))
+		log.Printf("[Input] 阻止重复下单: user=%d, existing=#%s\n", userID, recent.OrderNo)
+		h.reply(msg, fmt.Sprintf("⚠️ 你已有进行中的订单 #%s\n请等待 %s 前完成或过期后再下单，或联系客服取消",
+			recent.OrderNo, recent.CreatedAt.Add(10*time.Minute).Format("15:04")))
 		delete(h.userStates, userID)
 		return
 	}
@@ -283,6 +329,7 @@ func (h *Handler) handleUsernameInput(msg *tgbotapi.Message) {
 	// 保存草稿
 	h.orderDraft[userID] = OrderDraft{Duration: duration, Username: username}
 	delete(h.userStates, userID)
+	log.Printf("[Input] 保存草稿: user=%d, duration=%d, username=%q\n", userID, duration, username)
 
 	// 显示确认信息
 	var price float64
@@ -299,24 +346,23 @@ func (h *Handler) handleUsernameInput(msg *tgbotapi.Message) {
 		stock = h.config.Stock12M
 	}
 
+	// 转义 Markdown 特殊字符（用户名中的 _ * [ ] 等）
+	safeUsername := escapeMarkdown(username)
+
 	text := fmt.Sprintf(
-		`📋 **订单确认**
-
-👤 开通用户：@%s
-📅 时长：**%d 个月**
-💰 金额：**%.2f USDT**
-🏢 库存：%d
-
-━━━━━━━━━━━━━━
-⚠️ **重要提示**
-
-• 转账金额必须精确到**小数点后三位**
-• 系统通过金额后三位自动识别订单
-• 金额错误将无法自动到账
-• 未使用过本店商品请先少量测试
-
-请确认信息无误后点击「确认下单」`,
-		username, duration, price, stock,
+		"📋 *订单确认*\n\n"+
+			"👤 开通用户：@%s\n"+
+			"📅 时长：*%d 个月*\n"+
+			"💰 金额：*%.2f USDT*\n"+
+			"🏢 库存：%d\n\n"+
+			"━━━━━━━━━━━━━━\n"+
+			"⚠️ *重要提示*\n\n"+
+			"• 转账金额必须精确到*小数点后三位*\n"+
+			"• 系统通过金额后三位自动识别订单\n"+
+			"• 金额错误将无法自动到账\n"+
+			"• 未使用过本店商品请先少量测试\n\n"+
+			"请确认信息无误后点击「确认下单」",
+		safeUsername, duration, price, stock,
 	)
 
 	keyboard := tgbotapi.NewInlineKeyboardMarkup(
@@ -334,7 +380,13 @@ func (h *Handler) handleUsernameInput(msg *tgbotapi.Message) {
 	reply := tgbotapi.NewMessage(msg.Chat.ID, text)
 	reply.ParseMode = "Markdown"
 	reply.ReplyMarkup = keyboard
-	h.bot.Send(reply)
+	sent, err := h.bot.Send(reply)
+	if err != nil {
+		log.Printf("[Input] ❌ 发送确认消息失败: %v\n", err)
+		h.reply(msg, "⚠️ 系统异常，请稍后重试。发送 /start 重新开始")
+	} else {
+		log.Printf("[Input] ✅ 确认消息已发送: msgID=%d, chatID=%d\n", sent.MessageID, sent.Chat.ID)
+	}
 }
 
 // ====== 回调处理 ======
@@ -344,7 +396,7 @@ func (h *Handler) handleCallback(callback *tgbotapi.CallbackQuery) {
 	userID := callback.From.ID
 
 	switch {
-	case data == "menu:main":
+	case data == "menu:main", data == "menu:recharge":
 		h.showMainMenu(callback.Message.Chat.ID, userID)
 		h.answerCallback(callback.ID, "")
 
@@ -425,30 +477,26 @@ func (h *Handler) confirmOrder(callback *tgbotapi.CallbackQuery) {
 	delete(h.userStates, userID)
 
 	payAmount := payment.GeneratePayAmount(price, order.OrderNo)
+	safeUsername := escapeMarkdown(draft.Username)
 
 	text := fmt.Sprintf(
-		`📦 **订单已创建**
-
-🔢 订单号：`+"`#%s`"+`
-👤 开通用户：@%s
-📅 时长：**%d 个月**
-💰 金额：**%.3f USDT**
-
-━━━━━━━━━━━━━━
-💳 请向以下地址转账：
-
-`+"`%s`"+`
-
-━━━━━━━━━━━━━━
-⚠️ **必须转账 %.3f USDT**
-系统通过金额后三位 `+"`%s`"+` 识别订单。
-转错金额将无法自动到账！
-
-✅ 支付后自动检测，无需联系客服
-⏰ 订单有效期：10 分钟
-📊 发送 /status 查询订单状态`,
+		"📦 *订单已创建*\n\n"+
+			"🔢 订单号：`#%s`\n"+
+			"👤 开通用户：@%s\n"+
+			"📅 时长：*%d 个月*\n"+
+			"💰 金额：*%.3f USDT*\n\n"+
+			"━━━━━━━━━━━━━━\n"+
+			"💳 请向以下地址转账：\n\n"+
+			"`%s`\n\n"+
+			"━━━━━━━━━━━━━━\n"+
+			"⚠️ *必须转账 %.3f USDT*\n"+
+			"系统通过金额后三位 `%s` 识别订单。\n"+
+			"转错金额将无法自动到账！\n\n"+
+			"✅ 支付后自动检测，无需联系客服\n"+
+			"⏰ 订单有效期：10 分钟\n"+
+			"📊 发送 /status 查询订单状态",
 		order.OrderNo,
-		draft.Username,
+		safeUsername,
 		draft.Duration,
 		payAmount,
 		h.config.USDTAddress,
@@ -459,6 +507,7 @@ func (h *Handler) confirmOrder(callback *tgbotapi.CallbackQuery) {
 	keyboard := tgbotapi.NewInlineKeyboardMarkup(
 		tgbotapi.NewInlineKeyboardRow(
 			tgbotapi.NewInlineKeyboardButtonData("📊 查询订单状态", "menu:status"),
+			tgbotapi.NewInlineKeyboardButtonData("💰 充值", "menu:recharge"),
 		),
 		tgbotapi.NewInlineKeyboardRow(
 			tgbotapi.NewInlineKeyboardButtonData("🏠 返回主菜单", "menu:main"),
@@ -472,7 +521,14 @@ func (h *Handler) confirmOrder(callback *tgbotapi.CallbackQuery) {
 		keyboard,
 	)
 	edit.ParseMode = "Markdown"
-	h.bot.Send(edit)
+	sent, err := h.bot.Send(edit)
+	if err != nil {
+		log.Printf("[Bot] ❌ 发送订单消息失败: %v\n", err)
+		fallback := tgbotapi.NewMessage(callback.Message.Chat.ID, "⚠️ 订单已创建但消息发送失败，请发送 /status 查看")
+		h.bot.Send(fallback)
+	} else {
+		log.Printf("[Bot] ✅ 订单消息已发送: msgID=%d\n", sent.MessageID)
+	}
 
 	h.answerCallback(callback.ID, "下单成功！请按金额转账")
 }
@@ -594,6 +650,30 @@ func (h *Handler) reply(msg *tgbotapi.Message, text string) {
 func (h *Handler) answerCallback(id string, text string) {
 	callback := tgbotapi.NewCallback(id, text)
 	h.bot.Request(callback)
+}
+
+func escapeMarkdown(s string) string {
+	replacer := strings.NewReplacer(
+		"_", "\\_",
+		"*", "\\*",
+		"[", "\\[",
+		"]", "\\]",
+		"(", "\\(",
+		")", "\\)",
+		"~", "\\~",
+		"`", "\\`",
+		">", "\\>",
+		"#", "\\#",
+		"+", "\\+",
+		"-", "\\-",
+		"=", "\\=",
+		"|", "\\|",
+		"{", "\\{",
+		"}", "\\}",
+		".", "\\.",
+		"!", "\\!",
+	)
+	return replacer.Replace(s)
 }
 
 func parseMenuInt(data string, prefix string) int {

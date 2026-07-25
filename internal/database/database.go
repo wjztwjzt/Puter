@@ -327,7 +327,7 @@ func (d *DB) allocateOrderNo() (string, error) {
 		no := fmt.Sprintf("%03d", i)
 		var count int
 		err := d.conn.QueryRow(
-			`SELECT COUNT(*) FROM orders WHERE order_no = ? AND status IN ('pending','paid','processing')`,
+			`SELECT COUNT(*) FROM orders WHERE order_no = ?`,
 			no,
 		).Scan(&count)
 		if err != nil {
