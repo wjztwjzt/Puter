@@ -151,7 +151,7 @@ func (h *Handler) showMainMenu(chatID int64, userID int64) {
 	delete(h.userStates, userID)
 	delete(h.orderDraft, userID)
 
-	text := "🤖 **Telegram Premium 自动代开**\n\n请选择开通时长："
+	text := "🤖 *Telegram Premium 自动代开*\n\n请选择开通时长："
 
 	inlineKb := tgbotapi.NewInlineKeyboardMarkup(
 		tgbotapi.NewInlineKeyboardRow(
@@ -171,25 +171,10 @@ func (h *Handler) showMainMenu(chatID int64, userID int64) {
 		),
 	)
 
-	// 底部自定义键盘
-	replyKb := tgbotapi.NewReplyKeyboard(
-		tgbotapi.NewKeyboardButtonRow(
-			tgbotapi.NewKeyboardButton("💰 充值"),
-			tgbotapi.NewKeyboardButton("📊 查单"),
-			tgbotapi.NewKeyboardButton("👤 客服"),
-		),
-	)
-	replyKb.ResizeKeyboard = true
-
 	msg := tgbotapi.NewMessage(chatID, text)
 	msg.ParseMode = "Markdown"
 	msg.ReplyMarkup = inlineKb
 	h.bot.Send(msg)
-
-	// 单独发一条设置底部键盘
-	kbMsg := tgbotapi.NewMessage(chatID, "💡 也可使用底部菜单快捷操作：")
-	kbMsg.ReplyMarkup = replyKb
-	h.bot.Send(kbMsg)
 }
 
 // ====== 二级菜单 ======
@@ -217,9 +202,9 @@ func (h *Handler) showDetail(callback *tgbotapi.CallbackQuery, duration int) {
 	text := fmt.Sprintf(
 		`✅ 您正在购买：🎉%d个月飞机会员~链接自助开通
 
-💰 价格：**%.2f USDT**
+💰 价格：*%.2f USDT*
 
-🏢 库存：**%d**
+🏢 库存：*%d*
 
 ❗️ 未使用过本店商品的，请先少量购买测试，以免造成不必要的争执！谢谢合作！`,
 		duration, price, stock,
@@ -265,8 +250,13 @@ func (h *Handler) startBuyFlow(userID int64, chatID int64, messageID int, durati
 	}
 	if stock <= 0 {
 		text := fmt.Sprintf("😞 抱歉，%d个月会员暂时缺货，请联系客服或选择其他套餐。", duration)
-		msg := tgbotapi.NewEditMessageText(chatID, messageID, text)
-		h.bot.Send(msg)
+		emptyKb := tgbotapi.NewInlineKeyboardMarkup(
+			tgbotapi.NewInlineKeyboardRow(
+				tgbotapi.NewInlineKeyboardButtonData("🏠 返回主菜单", "menu:main"),
+			),
+		)
+		edit := tgbotapi.NewEditMessageTextAndMarkup(chatID, messageID, text, emptyKb)
+		h.bot.Send(edit)
 		return
 	}
 
@@ -278,10 +268,11 @@ func (h *Handler) startBuyFlow(userID int64, chatID int64, messageID int, durati
 ⚠️ 注意：
 • 不需要输入 @ 符号
 • 确保用户名正确（开通后无法退款）
-• 对方需**未开通**过 Premium`,
+• 对方需*未开通*过 Premium`,
 	)
 
 	msg := tgbotapi.NewMessage(chatID, text)
+	msg.ParseMode = "Markdown"
 	h.bot.Send(msg)
 }
 
@@ -309,9 +300,10 @@ func (h *Handler) handleUsernameInput(msg *tgbotapi.Message) {
 	username = strings.TrimPrefix(username, "@")
 	log.Printf("[Input] 解析用户名=%q, len=%d\n", username, len(username))
 
-	if username == "" || len(username) < 5 || len(username) > 32 {
+	if username == "" || len(username) < 5 || len(username) > 32 ||
+		!isValidUsername(username) {
 		log.Printf("[Input] 用户名校验失败: %q (len=%d)\n", username, len(username))
-		h.reply(msg, "❌ 请输入有效的 Telegram 用户名（5-32位字符，不带 @）")
+		h.reply(msg, "❌ 请输入有效的 Telegram 用户名（5-32位字母/数字/下划线，不带 @）")
 		return
 	}
 
@@ -401,7 +393,8 @@ func (h *Handler) handleCallback(callback *tgbotapi.CallbackQuery) {
 		h.answerCallback(callback.ID, "")
 
 	case data == "menu:contact":
-		h.answerCallback(callback.ID, fmt.Sprintf("请联系客服: %s", h.config.SupportURL))
+		h.answerCallback(callback.ID, "")
+		h.reply(callback.Message, fmt.Sprintf("联系客服：%s", h.config.SupportURL))
 
 	case data == "menu:usage":
 		h.showUsage(callback)
@@ -524,7 +517,11 @@ func (h *Handler) confirmOrder(callback *tgbotapi.CallbackQuery) {
 	sent, err := h.bot.Send(edit)
 	if err != nil {
 		log.Printf("[Bot] ❌ 发送订单消息失败: %v\n", err)
-		fallback := tgbotapi.NewMessage(callback.Message.Chat.ID, "⚠️ 订单已创建但消息发送失败，请发送 /status 查看")
+		fallback := tgbotapi.NewMessage(callback.Message.Chat.ID, fmt.Sprintf(
+			"📦 订单已创建 #%s\n👤 开通用户：@%s\n📅 时长：%d 个月\n💰 转账金额：%.3f USDT\n💳 收款地址：\n%s\n\n⚠️ 必须精确转账 %.3f USDT\n⏰ 有效期 10 分钟",
+			order.OrderNo, draft.Username, draft.Duration,
+			payAmount, h.config.USDTAddress, payAmount,
+		))
 		h.bot.Send(fallback)
 	} else {
 		log.Printf("[Bot] ✅ 订单消息已发送: msgID=%d\n", sent.MessageID)
@@ -534,14 +531,14 @@ func (h *Handler) confirmOrder(callback *tgbotapi.CallbackQuery) {
 }
 
 func (h *Handler) showUsage(callback *tgbotapi.CallbackQuery) {
-	text := `📖 **使用说明**
+	text := `📖 *使用说明*
 
 1️⃣ 选择套餐并点击「购买」
 2️⃣ 输入要开通的 Telegram 用户名
-3️⃣ 确认订单后按显示的**精确金额**转账 USDT
+3️⃣ 确认订单后按显示的*精确金额*转账 USDT
 4️⃣ 系统自动检测到账并开通 Premium
 
-⚠️ 转账金额的小数点**后三位**为订单识别码，务必精确！
+⚠️ 转账金额的小数点*后三位*为订单识别码，务必精确！
 💡 首次使用请先小额测试
 🕐 订单有效期为 10 分钟`
 
@@ -652,28 +649,40 @@ func (h *Handler) answerCallback(id string, text string) {
 	h.bot.Request(callback)
 }
 
+// escapeMarkdown 转义 Telegram Markdown(V1) 特殊字符：_ * `
+// 用于用户名等用户输入，防止解析异常导致消息被静默丢弃
 func escapeMarkdown(s string) string {
 	replacer := strings.NewReplacer(
 		"_", "\\_",
 		"*", "\\*",
-		"[", "\\[",
-		"]", "\\]",
-		"(", "\\(",
-		")", "\\)",
-		"~", "\\~",
 		"`", "\\`",
-		">", "\\>",
-		"#", "\\#",
-		"+", "\\+",
-		"-", "\\-",
-		"=", "\\=",
-		"|", "\\|",
-		"{", "\\{",
-		"}", "\\}",
-		".", "\\.",
-		"!", "\\!",
 	)
 	return replacer.Replace(s)
+}
+
+// isValidUsername 校验 Telegram 用户名格式：字母开头，字母/数字/下划线，无连续或首尾下划线
+func isValidUsername(s string) bool {
+	if len(s) < 5 || len(s) > 32 {
+		return false
+	}
+	prevUnderscore := false
+	for i, r := range s {
+		if r == '_' {
+			if i == 0 || prevUnderscore {
+				return false
+			}
+			prevUnderscore = true
+			continue
+		}
+		prevUnderscore = false
+		if i == 0 && (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') {
+			return false
+		}
+		if !((r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_') {
+			return false
+		}
+	}
+	return s[len(s)-1] != '_'
 }
 
 func parseMenuInt(data string, prefix string) int {
@@ -683,9 +692,15 @@ func parseMenuInt(data string, prefix string) int {
 	return n
 }
 
-// ====== 支付轮询（不变） ======
+// ====== 支付轮询 ======
 
 func (h *Handler) pollPayments() {
+	defer func() {
+		if r := recover(); r != nil {
+			log.Printf("[Payment] ⚠️ 支付轮询 panic 恢复: %v\n", r)
+		}
+	}()
+
 	ticker := time.NewTicker(30 * time.Second)
 	defer ticker.Stop()
 

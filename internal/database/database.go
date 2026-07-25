@@ -217,7 +217,9 @@ func (d *DB) GetPendingOrders() ([]*Order, error) {
 		`SELECT id, order_no, telegram_user_id, telegram_username, target_username,
 		        duration, amount_usdt, pay_amount, status, tx_hash,
 		        fragment_req_id, fragment_ref, created_at, paid_at, completed_at
-		 FROM orders WHERE status='pending' ORDER BY created_at ASC`,
+		 FROM orders WHERE status='pending'
+		   AND created_at > NOW() - INTERVAL 10 MINUTE
+		 ORDER BY created_at ASC`,
 	)
 	if err != nil {
 		return nil, err
@@ -322,20 +324,22 @@ func (d *DB) Close() error {
 // ====== 内部方法 ======
 
 func (d *DB) allocateOrderNo() (string, error) {
-	// 从 001 开始分配，避免 000 导致金额后缀不可分辨
 	for i := 1; i < 1000; i++ {
 		no := fmt.Sprintf("%03d", i)
-		var count int
+		var activeCount int
 		err := d.conn.QueryRow(
-			`SELECT COUNT(*) FROM orders WHERE order_no = ?`,
+			`SELECT COUNT(*) FROM orders WHERE order_no = ? AND status IN ('pending','paid','processing')`,
 			no,
-		).Scan(&count)
+		).Scan(&activeCount)
 		if err != nil {
 			return "", err
 		}
-		if count == 0 {
-			return no, nil
+		if activeCount > 0 {
+			continue
 		}
+		// 回收已完成/失败订单的编号：删除旧记录后复用
+		d.conn.Exec(`DELETE FROM orders WHERE order_no = ? AND status IN ('completed','failed')`, no)
+		return no, nil
 	}
 	return "", fmt.Errorf("无可用订单号（999个全部占用）")
 }
