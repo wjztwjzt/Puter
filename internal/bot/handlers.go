@@ -93,6 +93,12 @@ func (h *Handler) Start() {
 
 			// 底部菜单按钮
 			switch text {
+			case "🏠 开始菜单":
+				h.showMainMenu(update.Message.Chat.ID, userID)
+				continue
+			case "👤 个人中心":
+				h.showProfile(update.Message)
+				continue
 			case "💰 充值":
 				h.startRechargeFlow(update.Message)
 				continue
@@ -139,6 +145,10 @@ func (h *Handler) Stop() {
 
 func (h *Handler) bottomKeyboard() tgbotapi.ReplyKeyboardMarkup {
 	return tgbotapi.NewReplyKeyboard(
+		tgbotapi.NewKeyboardButtonRow(
+			tgbotapi.NewKeyboardButton("🏠 开始菜单"),
+			tgbotapi.NewKeyboardButton("👤 个人中心"),
+		),
 		tgbotapi.NewKeyboardButtonRow(
 			tgbotapi.NewKeyboardButton("💰 充值"),
 			tgbotapi.NewKeyboardButton("📊 查单"),
@@ -246,6 +256,25 @@ func (h *Handler) showMainMenu(chatID int64, userID int64) {
 	h.bot.Send(kbMsg)
 }
 
+// ==================== 个人中心 ====================
+
+func (h *Handler) showProfile(msg *tgbotapi.Message) {
+	userID := msg.From.ID
+	balance, _ := h.db.GetWalletBalance(userID)
+
+	text := fmt.Sprintf(
+		"👤 *个人中心*\n\n"+
+		"🆔 用户 ID：`%d`\n"+
+		"💰 钱包余额：*%.2f USDT*\n\n"+
+		"💡 使用下方按钮快速操作。",
+		userID, balance,
+	)
+
+	reply := tgbotapi.NewMessage(msg.Chat.ID, text)
+	reply.ParseMode = "Markdown"
+	reply.ReplyMarkup = h.bottomKeyboard()
+	h.bot.Send(reply)
+}
 // ==================== 充值流程 ====================
 
 func (h *Handler) startRechargeFlow(msg *tgbotapi.Message) {
@@ -305,15 +334,6 @@ func (h *Handler) handleDepositAmount(msg *tgbotapi.Message) {
 
 	reply := tgbotapi.NewMessage(msg.Chat.ID, replyText)
 	reply.ParseMode = "Markdown"
-	reply.ReplyMarkup = tgbotapi.NewReplyKeyboard(
-		tgbotapi.NewKeyboardButtonRow(
-			tgbotapi.NewKeyboardButton("💰 充值"),
-			tgbotapi.NewKeyboardButton("📊 查单"),
-		),
-		tgbotapi.NewKeyboardButtonRow(
-			tgbotapi.NewKeyboardButton("👤 客服"),
-		),
-	)
 	h.bot.Send(reply)
 }
 
@@ -995,7 +1015,7 @@ func (h *Handler) checkDeposits(lastTimestamp *int64) {
 	if len(transfers) > 0 {
 		last := transfers[len(transfers)-1].BlockTimestamp
 		if last > *lastTimestamp {
-			*lastTimestamp = last + 1
+			*lastTimestamp = last
 		}
 	}
 

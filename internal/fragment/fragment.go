@@ -383,7 +383,9 @@ func transferTon(mnemonic string, duration string, amountTON string, ref string)
 	log.Printf("[TON] 付款 %s TON → %s\n", amountTON, destAddr)
 	log.Println("[TON] 等待区块确认...")
 
-	tx, block, err := w.SendManyWaitTransaction(context.Background(), messages)
+	sendCtx, cancel := context.WithTimeout(ctx, 3*time.Minute)
+	defer cancel()
+	tx, block, err := w.SendManyWaitTransaction(sendCtx, messages)
 	if err != nil {
 		return "", fmt.Errorf("转账失败: %w", err)
 	}

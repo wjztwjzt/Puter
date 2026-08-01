@@ -86,7 +86,7 @@ func main() {
 		<-sigCh
 		log.Println("\n🛑 收到停止信号，正在关闭...")
 		handler.Stop()
-		os.Exit(0)
+		return
 	}()
 
 	handler.Start()

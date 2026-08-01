@@ -270,16 +270,26 @@ func (d *DB) CreatePremiumOrder(telegramUserID int64, telegramUsername, targetUs
 		Status:           "pending",
 	}
 
-	_, err = d.conn.Exec(
+	// INSERT ... WHERE NOT EXISTS 原子分配，消除 TOCTOU 撞号窗口
+	result, err := d.conn.Exec(
 		`INSERT INTO premium_orders (order_no, telegram_user_id, telegram_username,
 		 target_username, duration, amount_usdt, status)
-		 VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		 SELECT ?, ?, ?, ?, ?, ?, 'pending'
+		 WHERE NOT EXISTS (
+		     SELECT 1 FROM premium_orders WHERE order_no=? AND status IN ('pending','paid','processing')
+		 )`,
 		order.OrderNo, order.TelegramUserID, order.TelegramUsername,
-		order.TargetUsername, order.Duration, order.AmountUSDT, order.Status,
+		order.TargetUsername, order.Duration, order.AmountUSDT,
+		order.OrderNo,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("创建订单失败: %w", err)
 	}
+	rows, _ := result.RowsAffected()
+	if rows == 0 {
+		return nil, fmt.Errorf("订单号冲突，请重试")
+	}
+	order.ID, _ = result.LastInsertId()
 
 	log.Printf("[DB] 新 Premium 订单: #%s @%s %d月 %.2f USDT\n",
 		order.OrderNo, targetUsername, duration, amountUSDT)
@@ -440,16 +450,25 @@ func (d *DB) CreateDepositOrder(userID int64, baseAmount float64) (*DepositOrder
 		Status:    "pending",
 	}
 
-	res, err := d.conn.Exec(
+	// INSERT ... WHERE NOT EXISTS 原子分配，消除与 Python bot 的 TOCTOU 撞号窗口
+	result, err := d.conn.Exec(
 		`INSERT INTO deposit_orders (user_id, amount, order_no, pay_amount, status)
-		 VALUES (?, ?, ?, ?, 'pending')`,
+		 SELECT ?, ?, ?, ?, 'pending'
+		 WHERE NOT EXISTS (
+		     SELECT 1 FROM deposit_orders WHERE order_no=? AND status='pending'
+		 )`,
 		order.UserID, order.Amount, order.OrderNo, order.PayAmount,
+		order.OrderNo,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("创建充值订单失败: %w", err)
 	}
+	rows, _ := result.RowsAffected()
+	if rows == 0 {
+		return nil, fmt.Errorf("充值订单号冲突，请重试")
+	}
+	order.ID, _ = result.LastInsertId()
 
-	order.ID, _ = res.LastInsertId()
 	log.Printf("[DB] 新充值订单: #%s user=%d amount=%.2f pay=%.3f\n",
 		order.OrderNo, userID, baseAmount, payAmount)
 	return order, nil
