@@ -1,9 +1,12 @@
 package bot
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
+	"net/http"
 	"strings"
 	"time"
 
@@ -16,19 +19,21 @@ import (
 
 // Config 机器人配置
 type Config struct {
-	Token          string
-	USDTAddress    string
-	FragmentHash   string
-	FragmentCookie string
-	Mnemonic       string
-	SupportURL     string
-	AdminID        int64
-	Price3M        float64
-	Price6M        float64
-	Price12M       float64
-	Stock3M        int
-	Stock6M        int
-	Stock12M       int
+	Token               string
+	USDTAddress         string
+	FragmentHash        string
+	FragmentCookie      string
+	Mnemonic            string
+	SupportURL          string
+	AdminID             int64
+	AdminNotifyBotToken string
+	AdminNotifyChatID   int64
+	Price3M             float64
+	Price6M             float64
+	Price12M            float64
+	Stock3M             int
+	Stock6M             int
+	Stock12M            int
 }
 
 // PremiumDraft 代充订单草稿
@@ -335,6 +340,9 @@ func (h *Handler) handleDepositAmount(msg *tgbotapi.Message) {
 	reply := tgbotapi.NewMessage(msg.Chat.ID, replyText)
 	reply.ParseMode = "Markdown"
 	h.bot.Send(reply)
+
+	// 通知管理员：新充值订单
+	go h.notifyAdminOrder(fmt.Sprintf("📥 <b>新充值订单（Go）</b>\n用户：<code>%d</code>\n金额：<b>%.2f</b> USDT\n订单号：<code>%s</code>\n转账金额：<b>%.3f</b> USDT", userID, baseAmount, order.OrderNo, order.PayAmount))
 }
 
 // ==================== Premium 购买流程 ====================
@@ -624,6 +632,9 @@ func (h *Handler) confirmOrder(callback *tgbotapi.CallbackQuery) {
 
 	delete(h.premiumDraft, userID)
 	delete(h.userStates, userID)
+
+	// 通知管理员：新代充订单
+	go h.notifyAdminOrder(fmt.Sprintf("🛒 <b>新代充订单（Go）</b>\n订单号：<code>#%s</code>\n用户：<code>%d</code>\n目标：@%s\n时长：<b>%d 个月</b>\n金额：<b>%.2f</b> USDT", order.OrderNo, userID, draft.Username, draft.Duration, price))
 
 	newBalance, _ := h.db.GetWalletBalance(userID)
 
@@ -928,6 +939,9 @@ func (h *Handler) fulfillOrder(orderNo string) {
 	h.db.MarkPremiumCompleted(orderNo, ref)
 	log.Printf("[Fulfill] ✅ 订单 #%s 完成! TON tx: %s\n", orderNo, txHash)
 
+	// 通知管理员：代充完成
+	go h.notifyAdminOrder(fmt.Sprintf("✅ <b>代充完成（Go）</b>\n订单号：<code>#%s</code>\n目标：@%s\n时长：<b>%d 个月</b>\nTON交易：<code>%s</code>", orderNo, order.TargetUsername, order.Duration, txHash))
+
 	h.notifyUser(order.TelegramUserID, fmt.Sprintf(
 		"🎉 开通成功！\n\n"+
 			"🔢 订单号：`#%s`\n"+
@@ -1072,6 +1086,9 @@ func (h *Handler) checkDeposits(lastTimestamp *int64) {
 			matchedOrder.OrderNo, matchedOrder.Amount, newBalance,
 		))
 
+		// 通知管理员：充值到账
+		go h.notifyAdminOrder(fmt.Sprintf("💰 <b>充值到账（Go）</b>\n用户：<code>%d</code>\n金额：<b>%.2f</b> USDT\n交易：<code>%s...</code>", matchedOrder.UserID, matchedOrder.Amount, tx.TxHash[:16]))
+
 		// 从 orders 列表移除已处理的订单，避免后续重复
 		for i, o := range orders {
 			if o.ID == matchedOrder.ID {
@@ -1118,6 +1135,29 @@ func (h *Handler) notifyAdmin(text string) {
 	msg := tgbotapi.NewMessage(h.config.AdminID, text)
 	if _, err := h.bot.Send(msg); err != nil {
 		log.Printf("[Bot] 通知管理员失败: %v\n", err)
+	}
+}
+
+// notifyAdminOrder 通过独立 Bot Token 发送订单通知给管理员
+func (h *Handler) notifyAdminOrder(text string) {
+	if h.config.AdminNotifyBotToken == "" || h.config.AdminNotifyChatID == 0 {
+		return
+	}
+	url := fmt.Sprintf("https://api.telegram.org/bot%s/sendMessage", h.config.AdminNotifyBotToken)
+	body := map[string]interface{}{
+		"chat_id":    h.config.AdminNotifyChatID,
+		"text":       text,
+		"parse_mode": "HTML",
+	}
+	jsonBody, _ := json.Marshal(body)
+	resp, err := http.Post(url, "application/json", bytes.NewReader(jsonBody))
+	if err != nil {
+		log.Printf("[Bot] 管理员通知发送失败: %v\n", err)
+		return
+	}
+	resp.Body.Close()
+	if resp.StatusCode != 200 {
+		log.Printf("[Bot] 管理员通知 HTTP %d\n", resp.StatusCode)
 	}
 }
 

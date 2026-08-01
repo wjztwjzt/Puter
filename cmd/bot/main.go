@@ -44,19 +44,21 @@ func main() {
 
 	// 机器人配置
 	config := bot.Config{
-		Token:          os.Getenv("BOT_TOKEN"),
-		USDTAddress:    os.Getenv("USDT_ADDRESS"),
-		FragmentHash:   os.Getenv("ResHash"),
-		FragmentCookie: os.Getenv("ResCookie"),
-		Mnemonic:       os.Getenv("WalletMnemonic"),
-		SupportURL:     os.Getenv("SUPPORT_URL"),
-		AdminID:        parseInt64(os.Getenv("ADMIN_ID"), 0),
-		Price3M:        price3M,
-		Price6M:        price6M,
-		Price12M:       price12M,
-		Stock3M:        stock3M,
-		Stock6M:        stock6M,
-		Stock12M:       stock12M,
+		Token:               os.Getenv("BOT_TOKEN"),
+		USDTAddress:         os.Getenv("USDT_ADDRESS"),
+		FragmentHash:        os.Getenv("ResHash"),
+		FragmentCookie:      os.Getenv("ResCookie"),
+		Mnemonic:            os.Getenv("WalletMnemonic"),
+		SupportURL:          os.Getenv("SUPPORT_URL"),
+		AdminID:             parseInt64(os.Getenv("ADMIN_ID"), 0),
+		AdminNotifyBotToken: os.Getenv("ADMIN_NOTIFY_BOT_TOKEN"),
+		AdminNotifyChatID:   parseInt64(os.Getenv("ADMIN_NOTIFY_CHAT_ID"), 0),
+		Price3M:             price3M,
+		Price6M:             price6M,
+		Price12M:            price12M,
+		Stock3M:             stock3M,
+		Stock6M:             stock6M,
+		Stock12M:            stock12M,
 	}
 
 	// 校验
