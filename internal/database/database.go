@@ -452,12 +452,12 @@ func (d *DB) CreateDepositOrder(userID int64, baseAmount float64) (*DepositOrder
 
 	// INSERT ... WHERE NOT EXISTS 原子分配，消除与 Python bot 的 TOCTOU 撞号窗口
 	result, err := d.conn.Exec(
-		`INSERT INTO deposit_orders (user_id, amount, order_no, pay_amount, status)
-		 SELECT ?, ?, ?, ?, 'pending'
+		`INSERT INTO deposit_orders (user_id, amount, expected_amount, order_no, pay_amount, status)
+		 SELECT ?, ?, ?, ?, ?, 'pending'
 		 WHERE NOT EXISTS (
 		     SELECT 1 FROM deposit_orders WHERE order_no=? AND status='pending'
 		 )`,
-		order.UserID, order.Amount, order.OrderNo, order.PayAmount,
+		order.UserID, order.Amount, order.Amount, order.OrderNo, order.PayAmount,
 		order.OrderNo,
 	)
 	if err != nil {
