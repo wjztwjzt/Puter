@@ -114,7 +114,7 @@ func MatchOrder(transfers []TronTransfer, pendingAmounts map[float64]string) []V
 
 	for _, t := range transfers {
 		// 提取小数后三位作为订单号
-		orderNo := extractOrderNo(t.Amount)
+		orderNo := ExtractOrderNo(t.Amount)
 		if orderNo == "" {
 			continue
 		}
@@ -140,9 +140,9 @@ func MatchOrder(transfers []TronTransfer, pendingAmounts map[float64]string) []V
 	return matched
 }
 
-// extractOrderNo 从 USDT 金额中提取后三位作为订单号
+// ExtractOrderNo 从 USDT 金额中提取后三位作为订单号
 // 例如 15.005 → "005"
-func extractOrderNo(amount float64) string {
+func ExtractOrderNo(amount float64) string {
 	// 取小数后三位
 	frac := amount - math.Floor(amount)
 	orderNo := int(math.Round(frac * 1000))
