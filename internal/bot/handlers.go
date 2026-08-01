@@ -98,7 +98,7 @@ func (h *Handler) Start() {
 
 			// 底部菜单按钮
 			switch text {
-			case "🏠 开始菜单":
+			case "💎 代开会员":
 				h.showMainMenu(update.Message.Chat.ID, userID)
 				continue
 			case "👤 个人中心":
@@ -151,7 +151,7 @@ func (h *Handler) Stop() {
 func (h *Handler) bottomKeyboard() tgbotapi.ReplyKeyboardMarkup {
 	return tgbotapi.NewReplyKeyboard(
 		tgbotapi.NewKeyboardButtonRow(
-			tgbotapi.NewKeyboardButton("🏠 开始菜单"),
+			tgbotapi.NewKeyboardButton("💎 代开会员"),
 			tgbotapi.NewKeyboardButton("👤 个人中心"),
 		),
 		tgbotapi.NewKeyboardButtonRow(
@@ -327,9 +327,9 @@ func (h *Handler) handleDepositAmount(msg *tgbotapi.Message) {
 			"━━━━━━━━━━━━━━\n"+
 			"⚠️ *必须转账 %.3f USDT*\n"+
 			"系统通过金额后三位 `%s` 识别订单。\n"+
-			"转错金额将无法自动到账！\n\n"+
-			"✅ 支付后自动检测，无需联系客服\n"+
-			"⏰ 订单有效期：30 分钟",
+			"金额不匹配将无法自动到账，需联系客服处理！\n\n"+
+			"\n"+
+			"⏰ 订单有效期：10 分钟",
 		order.OrderNo,
 		baseAmount,
 		h.config.USDTAddress,
@@ -695,7 +695,7 @@ func (h *Handler) showUsage(callback *tgbotapi.CallbackQuery) {
 		"4️⃣ 确认后直接从钱包余额扣款开通\n\n" +
 		"⚠️ 充值通过 TRC20 链上转账，小数后三位为订单识别码\n" +
 		"💡 首次使用请先小额测试\n" +
-		"🕐 充值订单有效期 30 分钟"
+		"🕐 充值订单有效期 10 分钟"
 
 	keyboard := tgbotapi.NewInlineKeyboardMarkup(
 		tgbotapi.NewInlineKeyboardRow(
@@ -1072,7 +1072,7 @@ func (h *Handler) checkDeposits(lastTimestamp *int64) {
 		}
 
 		// 检查过期
-		if time.Since(matchedOrder.CreatedAt) > 30*time.Minute {
+		if time.Since(matchedOrder.CreatedAt) > 10*time.Minute {
 			h.db.MarkDepositExpired(matchedOrder.ID)
 			log.Printf("[Deposit] 充值订单 #%s 已过期\n", matchedOrder.OrderNo)
 			continue
@@ -1120,7 +1120,7 @@ func (h *Handler) checkDeposits(lastTimestamp *int64) {
 	// 过期检查
 	now := time.Now()
 	for _, o := range orders {
-		if now.Sub(o.CreatedAt) > 30*time.Minute {
+		if now.Sub(o.CreatedAt) > 10*time.Minute {
 			h.db.MarkDepositExpired(o.ID)
 			log.Printf("[Deposit] 充值订单 #%s 已过期\n", o.OrderNo)
 		}

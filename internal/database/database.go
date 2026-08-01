@@ -592,11 +592,11 @@ func (d *DB) allocatePremiumOrderNo() (string, error) {
 }
 
 func (d *DB) allocateDepositOrderNo() (string, error) {
-	// 随机尝试，与 Python bot 的 random.randint(1,999) 对齐
-	// 同时避免与 Python bot 竞争同一 order_no
+	// 随机尝试，与 Python bot 的 random.randint(1,99) 对齐
+	// 订单号范围 001-099，确保小数后第一位不超过 1
 	rng := rand.New(rand.NewSource(time.Now().UnixNano()))
 	for attempt := 0; attempt < 50; attempt++ {
-		no := fmt.Sprintf("%03d", rng.Intn(999)+1)
+		no := fmt.Sprintf("%03d", rng.Intn(99)+1)
 		var count int
 		err := d.conn.QueryRow(
 			`SELECT COUNT(*) FROM deposit_orders WHERE order_no=? AND status='pending'`,
@@ -610,7 +610,7 @@ func (d *DB) allocateDepositOrderNo() (string, error) {
 		}
 	}
 	// 退化为顺序扫描
-	for i := 1; i < 1000; i++ {
+	for i := 1; i < 100; i++ {
 		no := fmt.Sprintf("%03d", i)
 		var count int
 		err := d.conn.QueryRow(
