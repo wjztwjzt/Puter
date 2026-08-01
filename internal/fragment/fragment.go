@@ -177,7 +177,8 @@ func (c *Client) sendRequest(payload RequestPayload) (map[string]interface{}, er
 
 	switch payload.Method {
 	case "searchPremiumGiftRecipient":
-		if ok, exists := result["ok"]; !exists || !ok.(bool) {
+		okVal, okBool := result["ok"].(bool)
+		if !okBool || !okVal {
 			return nil, fmt.Errorf("搜索用户失败，请检查用户名是否正确")
 		}
 		found, ok := result["found"].(map[string]interface{})
@@ -200,7 +201,8 @@ func (c *Client) sendRequest(payload RequestPayload) (map[string]interface{}, er
 		return result, nil
 
 	case "getGiftPremiumLink":
-		if ok, exists := result["ok"]; !exists || !ok.(bool) {
+		okVal, okBool := result["ok"].(bool)
+		if !okBool || !okVal {
 			return nil, fmt.Errorf("获取礼品链接失败")
 		}
 		if _, ok := result["expire_after"].(float64); !ok {

@@ -863,12 +863,13 @@ func (h *Handler) fulfillOrder(orderNo string) {
 		}
 		log.Printf("[Fulfill] 搜索用户失败: %v\n", err)
 		h.db.MarkPremiumFailed(orderNo)
-		h.db.RefundWalletBalance(order.TelegramUserID, order.AmountUSDT)
-		h.notifyAdmin(fmt.Sprintf("❌ 搜索用户失败(已退款): #%s @%s, err: %v", orderNo, order.TargetUsername, err))
-		h.notifyUser(order.TelegramUserID, fmt.Sprintf(
-			"❌ 订单 #%s 开通失败：找不到用户 @%s\n💰 %.2f USDT 已退回钱包\n请联系客服处理",
-			orderNo, safeUsername, order.AmountUSDT,
-		))
+		if h.refundOrAlert(order.TelegramUserID, order.AmountUSDT, orderNo) {
+			h.notifyAdmin(fmt.Sprintf("❌ 搜索用户失败(已退款): #%s @%s, err: %v", orderNo, order.TargetUsername, err))
+			h.notifyUser(order.TelegramUserID, fmt.Sprintf(
+				"❌ 订单 #%s 开通失败：找不到用户 @%s\n💰 %.2f USDT 已退回钱包\n请联系客服处理",
+				orderNo, safeUsername, order.AmountUSDT,
+			))
+		}
 		return
 	}
 
@@ -879,15 +880,25 @@ func (h *Handler) fulfillOrder(orderNo string) {
 		}
 		log.Printf("[Fulfill] 初始化请求失败: %v\n", err)
 		h.db.MarkPremiumFailed(orderNo)
-		h.db.RefundWalletBalance(order.TelegramUserID, order.AmountUSDT)
-		h.notifyAdmin(fmt.Sprintf("❌ 初始化请求失败(已退款): #%s, err: %v", orderNo, err))
+		if h.refundOrAlert(order.TelegramUserID, order.AmountUSDT, orderNo) {
+			h.notifyAdmin(fmt.Sprintf("❌ 初始化请求失败(已退款): #%s, err: %v", orderNo, err))
+			h.notifyUser(order.TelegramUserID, fmt.Sprintf(
+				"❌ 订单 #%s 开通失败：初始化请求异常\n💰 %.2f USDT 已退回钱包\n请联系客服处理",
+				orderNo, order.AmountUSDT,
+			))
+		}
+		return
+	}
+	if err := h.db.MarkPremiumProcessing(orderNo, reqID); err != nil {
+		log.Printf("[Fulfill] 标记 processing 失败，立即退款: #%s err=%v\n", orderNo, err)
+		h.db.MarkPremiumFailed(orderNo)
+		h.refundOrAlert(order.TelegramUserID, order.AmountUSDT, orderNo)
 		h.notifyUser(order.TelegramUserID, fmt.Sprintf(
-			"❌ 订单 #%s 开通失败：初始化请求异常\n💰 %.2f USDT 已退回钱包\n请联系客服处理",
+			"订单 #%s 开通失败：系统异常\n%.2f USDT 已退回钱包\n请联系客服处理",
 			orderNo, order.AmountUSDT,
 		))
 		return
 	}
-	h.db.MarkPremiumProcessing(orderNo, reqID)
 
 	expireTime, err := h.fragment.ConfirmOrder(reqID)
 	if err != nil {
@@ -896,12 +907,13 @@ func (h *Handler) fulfillOrder(orderNo string) {
 		}
 		log.Printf("[Fulfill] 确认订单失败: %v\n", err)
 		h.db.MarkPremiumFailed(orderNo)
-		h.db.RefundWalletBalance(order.TelegramUserID, order.AmountUSDT)
-		h.notifyAdmin(fmt.Sprintf("❌ 确认订单失败(已退款): #%s, err: %v", orderNo, err))
-		h.notifyUser(order.TelegramUserID, fmt.Sprintf(
-			"❌ 订单 #%s 开通失败：确认订单异常\n💰 %.2f USDT 已退回钱包\n请联系客服处理",
-			orderNo, order.AmountUSDT,
-		))
+		if h.refundOrAlert(order.TelegramUserID, order.AmountUSDT, orderNo) {
+			h.notifyAdmin(fmt.Sprintf("❌ 确认订单失败(已退款): #%s, err: %v", orderNo, err))
+			h.notifyUser(order.TelegramUserID, fmt.Sprintf(
+				"❌ 订单 #%s 开通失败：确认订单异常\n💰 %.2f USDT 已退回钱包\n请联系客服处理",
+				orderNo, order.AmountUSDT,
+			))
+		}
 		return
 	}
 	log.Printf("[Fulfill] 订单 #%s 过期时间: %s\n", orderNo, expireTime.Format("2006-01-02 15:04:05"))
@@ -913,12 +925,13 @@ func (h *Handler) fulfillOrder(orderNo string) {
 		}
 		log.Printf("[Fulfill] 获取支付信息失败: %v\n", err)
 		h.db.MarkPremiumFailed(orderNo)
-		h.db.RefundWalletBalance(order.TelegramUserID, order.AmountUSDT)
-		h.notifyAdmin(fmt.Sprintf("❌ 获取支付信息失败(已退款): #%s, err: %v", orderNo, err))
-		h.notifyUser(order.TelegramUserID, fmt.Sprintf(
-			"❌ 订单 #%s 开通失败：获取支付信息异常\n💰 %.2f USDT 已退回钱包\n请联系客服处理",
-			orderNo, order.AmountUSDT,
-		))
+		if h.refundOrAlert(order.TelegramUserID, order.AmountUSDT, orderNo) {
+			h.notifyAdmin(fmt.Sprintf("❌ 获取支付信息失败(已退款): #%s, err: %v", orderNo, err))
+			h.notifyUser(order.TelegramUserID, fmt.Sprintf(
+				"❌ 订单 #%s 开通失败：获取支付信息异常\n💰 %.2f USDT 已退回钱包\n请联系客服处理",
+				orderNo, order.AmountUSDT,
+			))
+		}
 		return
 	}
 
@@ -928,12 +941,13 @@ func (h *Handler) fulfillOrder(orderNo string) {
 	if err != nil {
 		log.Printf("[Fulfill] TON 支付失败: %v\n", err)
 		h.db.MarkPremiumFailed(orderNo)
-		h.db.RefundWalletBalance(order.TelegramUserID, order.AmountUSDT)
-		h.notifyAdmin(fmt.Sprintf("❌ TON支付失败(已退款): #%s @%s %d月, err: %v", orderNo, order.TargetUsername, order.Duration, err))
-		h.notifyUser(order.TelegramUserID, fmt.Sprintf(
-			"❌ 订单 #%s TON支付失败\n💰 %.2f USDT 已退回钱包\n请联系客服处理",
-			orderNo, order.AmountUSDT,
-		))
+		if h.refundOrAlert(order.TelegramUserID, order.AmountUSDT, orderNo) {
+			h.notifyAdmin(fmt.Sprintf("❌ TON支付失败(已退款): #%s @%s %d月, err: %v", orderNo, order.TargetUsername, order.Duration, err))
+			h.notifyUser(order.TelegramUserID, fmt.Sprintf(
+				"❌ 订单 #%s TON支付失败\n💰 %.2f USDT 已退回钱包\n请联系客服处理",
+				orderNo, order.AmountUSDT,
+			))
+		}
 		return
 	}
 
@@ -1141,6 +1155,19 @@ func (h *Handler) notifyAdmin(text string) {
 	if _, err := h.bot.Send(msg); err != nil {
 		log.Printf("[Bot] 通知管理员失败: %v\n", err)
 	}
+}
+
+// refundOrAlert 退款并检查错误，退款失败时紧急通知管理员。
+// 返回 true 表示退款成功。
+func (h *Handler) refundOrAlert(userID int64, amount float64, orderNo string) bool {
+	if err := h.db.RefundWalletBalance(userID, amount); err != nil {
+		log.Printf("[Fulfill] 🚨 退款失败！需人工处理: user=%d amount=%.2f order=#%s err=%v\n",
+			userID, amount, orderNo, err)
+		h.notifyAdmin(fmt.Sprintf("🚨 严重：退款失败！user=%d amount=%.2f order=#%s err=%v",
+			userID, amount, orderNo, err))
+		return false
+	}
+	return true
 }
 
 // notifyAdminOrder 通过独立 Bot Token 发送订单通知给管理员
