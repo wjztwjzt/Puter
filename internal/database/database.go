@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"fmt"
 	"log"
+	"math/rand"
 	"time"
 
 	_ "github.com/go-sql-driver/mysql"
@@ -536,6 +537,24 @@ func (d *DB) MarkDepositExpired(orderID int64) error {
 // ==================== 订单号分配 ====================
 
 func (d *DB) allocatePremiumOrderNo() (string, error) {
+	// 随机尝试，避免顺序扫描导致的 TOCTOU 竞态（SELECT + INSERT 之间无锁）
+	// 与 deposit_orders 的 Python bot 随机策略对齐
+	rng := rand.New(rand.NewSource(time.Now().UnixNano()))
+	for attempt := 0; attempt < 50; attempt++ {
+		no := fmt.Sprintf("%03d", rng.Intn(999)+1)
+		var count int
+		err := d.conn.QueryRow(
+			`SELECT COUNT(*) FROM premium_orders WHERE order_no=? AND status IN ('pending','paid','processing')`,
+			no,
+		).Scan(&count)
+		if err != nil {
+			return "", err
+		}
+		if count == 0 {
+			return no, nil
+		}
+	}
+	// 随机全碰，退化为顺序扫描
 	for i := 1; i < 1000; i++ {
 		no := fmt.Sprintf("%03d", i)
 		var count int
@@ -554,6 +573,24 @@ func (d *DB) allocatePremiumOrderNo() (string, error) {
 }
 
 func (d *DB) allocateDepositOrderNo() (string, error) {
+	// 随机尝试，与 Python bot 的 random.randint(1,999) 对齐
+	// 同时避免与 Python bot 竞争同一 order_no
+	rng := rand.New(rand.NewSource(time.Now().UnixNano()))
+	for attempt := 0; attempt < 50; attempt++ {
+		no := fmt.Sprintf("%03d", rng.Intn(999)+1)
+		var count int
+		err := d.conn.QueryRow(
+			`SELECT COUNT(*) FROM deposit_orders WHERE order_no=? AND status='pending'`,
+			no,
+		).Scan(&count)
+		if err != nil {
+			return "", err
+		}
+		if count == 0 {
+			return no, nil
+		}
+	}
+	// 退化为顺序扫描
 	for i := 1; i < 1000; i++ {
 		no := fmt.Sprintf("%03d", i)
 		var count int

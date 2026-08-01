@@ -10,9 +10,8 @@ import (
 )
 
 func main() {
-	err := godotenv.Load()
-	if err != nil {
-		log.Fatal("配置文件加载失败，请检查 .env 文件是否存在！", err)
+	if err := godotenv.Load(); err != nil {
+		log.Println("⚠️ .env 文件未找到，使用系统环境变量")
 	}
 
 	userName := os.Getenv("OpenUserName")

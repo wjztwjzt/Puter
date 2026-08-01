@@ -432,13 +432,18 @@ func (h *Handler) handleUsernameInput(msg *tgbotapi.Message) {
 
 	// 防重复下单
 	recent, err := h.db.GetUserRecentPremiumOrder(userID, 10)
+	if err != nil {
+		log.Printf("[Input] 查询近期订单失败: user=%d err=%v\n", userID, err)
+		h.reply(msg, "⚠️ 系统繁忙，请稍后重试")
+		delete(h.userStates, userID)
+		return
+	}
 	if recent != nil {
 		log.Printf("[Input] 阻止重复下单: user=%d, existing=#%s\n", userID, recent.OrderNo)
 		h.reply(msg, fmt.Sprintf("⚠️ 你已有进行中的订单 #%s\n请等待完成后或联系客服取消", recent.OrderNo))
 		delete(h.userStates, userID)
 		return
 	}
-	_ = err
 
 	h.premiumDraft[userID] = PremiumDraft{Duration: duration, Username: username}
 	delete(h.userStates, userID)
@@ -571,9 +576,30 @@ func (h *Handler) confirmOrder(callback *tgbotapi.CallbackQuery) {
 		return
 	}
 
-	// 标记已付款
+	// 标记已付款 — 失败时必须退款，否则订单卡 pending 且钱已扣、恢复逻辑不会重试
 	if err := h.db.MarkPremiumPaid(order.OrderNo); err != nil {
-		log.Printf("[Bot] 标记 paid 失败: %v\n", err)
+		log.Printf("[Bot] ❌ 标记 paid 失败，立即退款: #%s err=%v\n", order.OrderNo, err)
+		if refundErr := h.db.RefundWalletBalance(userID, price); refundErr != nil {
+			log.Printf("[Bot] 🚨 退款也失败！需人工处理: user=%d amount=%.2f order=#%s err=%v\n",
+				userID, price, order.OrderNo, refundErr)
+			h.notifyAdmin(fmt.Sprintf("🚨 严重：标记 paid + 退款双重失败！user=%d amount=%.2f order=#%s",
+				userID, price, order.OrderNo))
+		}
+		text := fmt.Sprintf(
+			"❌ *下单失败*\n\n系统异常，%.2f USDT 已退回钱包。\n请稍后重试或联系客服。", price,
+		)
+		keyboard := tgbotapi.NewInlineKeyboardMarkup(
+			tgbotapi.NewInlineKeyboardRow(
+				tgbotapi.NewInlineKeyboardButtonData("🏠 返回主菜单", "menu:main"),
+			),
+		)
+		edit := tgbotapi.NewEditMessageTextAndMarkup(
+			callback.Message.Chat.ID, callback.Message.MessageID, text, keyboard,
+		)
+		edit.ParseMode = "Markdown"
+		h.bot.Send(edit)
+		h.answerCallback(callback.ID, "系统异常，已退款")
+		return
 	}
 
 	delete(h.premiumDraft, userID)
@@ -944,9 +970,9 @@ func (h *Handler) checkDeposits(lastTimestamp *int64) {
 		return
 	}
 
-	amountMap := make(map[float64]int64) // payAmount → orderID
+	amountMap := make(map[string]*database.DepositOrder) // orderNo → order
 	for _, o := range orders {
-		amountMap[o.PayAmount] = o.ID
+		amountMap[o.OrderNo] = o
 	}
 
 	since := *lastTimestamp
@@ -986,15 +1012,9 @@ func (h *Handler) checkDeposits(lastTimestamp *int64) {
 			continue
 		}
 
-		// 精确匹配 pending 订单
-		var matchedOrder *database.DepositOrder
-		for _, o := range orders {
-			if o.OrderNo == orderNo && abs(tx.Amount-o.PayAmount) < 0.0001 {
-				matchedOrder = o
-				break
-			}
-		}
-		if matchedOrder == nil {
+		// 精确匹配 pending 订单（O(1) map 查找）
+		matchedOrder := amountMap[orderNo]
+		if matchedOrder == nil || abs(tx.Amount-matchedOrder.PayAmount) >= 0.0001 {
 			continue
 		}
 
