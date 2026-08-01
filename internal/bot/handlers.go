@@ -587,6 +587,7 @@ func (h *Handler) confirmOrder(callback *tgbotapi.CallbackQuery) {
 	// 扣余额
 	if err := h.db.DeductWalletBalance(userID, price, order.OrderNo); err != nil {
 		log.Printf("[Bot] 扣款失败: %v\n", err)
+		h.db.MarkPremiumFailed(order.OrderNo)
 		text := fmt.Sprintf(
 			"❌ *扣款失败*\n\n%v\n\n请确认余额充足后重试。", err,
 		)
@@ -1040,6 +1041,10 @@ func (h *Handler) checkDeposits(lastTimestamp *int64) {
 			continue
 		}
 		txSet[tx.TxHash] = true
+
+		if !strings.EqualFold(tx.To, h.config.USDTAddress) {
+			continue
+		}
 
 		orderNo := payment.ExtractOrderNo(tx.Amount)
 		if orderNo == "" {
